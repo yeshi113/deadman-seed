@@ -1,4 +1,4 @@
-# seed.ps1 —— 休眠种子：打包 / 唤醒 / 心跳（Windows，通用版）
+﻿# seed.ps1 —— 休眠种子：打包 / 唤醒 / 心跳（Windows，通用版）
 #
 # 用法：
 #   powershell -File seed.ps1 pack     -Source <助手目录> -Out <种子目录> [-Password <密码>]
