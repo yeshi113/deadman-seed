@@ -1,0 +1,109 @@
+# 看门人（通用模板，deadman-seed）
+#
+# 每周跑一次，只判断「最后一次接触」距今多久：
+#   ≥ WARN_DAYS  → 写 WARNING.md（敲门），可选发 Webhook
+#   ≥ PUBLISH_DAYS → 把仓库改公开
+# 中途 心跳.json 一更新，计时立刻归零。
+#
+# 保活 commit 不算「接触」——判据只认 心跳.json，否则会永远不公开。
+
+name: warden
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'   # 每周一 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: warden
+  cancel-in-progress: false
+
+env:
+  WARN_DAYS: '365'
+  PUBLISH_DAYS: '395'
+
+jobs:
+  warden:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 算失联天数
+        id: calc
+        shell: bash
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, time
+          days = 9999.0
+          try:
+              hb = json.load(open('心跳.json', encoding='utf-8'))
+              epoch = hb.get('epoch')
+              if isinstance(epoch, (int, float)) and epoch > 0:
+                  days = (time.time() - epoch) / 86400.0
+          except Exception:
+              pass
+          warn = float(os.environ['WARN_DAYS'])
+          pub = float(os.environ['PUBLISH_DAYS'])
+          print('days=%.2f' % days)
+          print('warn=%d' % (1 if days >= warn else 0))
+          print('publish=%d' % (1 if days >= pub else 0))
+          PY
+
+      - name: 保活
+        shell: bash
+        run: |
+          mkdir -p .warden
+          printf '%s check days=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${{ steps.calc.outputs.days }}" >> .warden/log.txt
+          tail -n 200 .warden/log.txt > .warden/log.tmp && mv .warden/log.tmp .warden/log.txt
+
+      - name: 敲门
+        if: steps.calc.outputs.warn == '1'
+        shell: bash
+        env:
+          HOOK: ${{ secrets.WARDEN_WEBHOOK }}
+        run: |
+          cat > WARNING.md <<'MD'
+          # 很久没有接触了
+
+          这个仓库的主人已经一年以上没有任何消息。
+
+          按他自己的设定，再过 30 天如果仍然没有任何接触，本仓库会自动转为公开。
+
+          MD
+          if [ -n "$HOOK" ]; then
+            curl -sS -X POST -H 'Content-Type: application/json' \
+              --data '{"text":"deadman-seed: 已满一年无接触，进入 30 天预告期"}' "$HOOK" || true
+          fi
+
+      - name: 提交
+        shell: bash
+        run: |
+          git config user.name 'deadman-seed-warden'
+          git config user.email 'warden@users.noreply.github.com'
+          git add -A
+          git diff --cached --quiet || {
+            git commit -m "warden: $(date -u +%Y-%m-%d) days=${{ steps.calc.outputs.days }}"
+            git push
+          }
+
+      - name: 公开
+        if: steps.calc.outputs.publish == '1'
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.WARDEN_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          [ -n "$TOKEN" ] || { echo '没有 WARDEN_TOKEN，跳过公开'; exit 0; }
+          curl -sS -X PATCH \
+            -H "Authorization: Bearer $TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            "https://api.github.com/repos/$REPO" -d '{"private":false}' | head -c 400
+          echo
+          printf '\n> 本仓库已按主人设定于 %s 转为公开。\n' "$(date -u +%Y-%m-%d)" >> README.md
+          git add -A && git commit -m 'warden: 已公开' && git push || true
