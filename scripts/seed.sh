@@ -8,9 +8,10 @@
 #
 # 密码可以从环境变量 SEED_PASSWORD 取，不会被写进任何文件。
 
-set -euo pipefail
+set -eu
 
-CMD="${1:-pack}"; shift || true
+CMD="${1:-pack}"
+if [ $# -gt 0 ]; then shift; fi
 SOURCE=""; OUT="."; SEED=""; TARGET=""; PASSWORD="${SEED_PASSWORD:-}"
 
 while [ $# -gt 0 ]; do
